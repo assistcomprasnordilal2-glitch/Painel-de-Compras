@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Painel de Compras - Lucas & Wellida</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        :root { --primary:#0b57d0; --bg:#f8f9fa; --red:#d93025; --green:#1e8e3e; --gray:#5f6368; }
+        body { font-family: 'Segoe UI', Arial, sans-serif; background:var(--bg); padding:20px; margin:0; }
+        .header { background: var(--primary); color: white; padding: 20px; margin-bottom: 20px; border-radius: 0 0 15px 15px; display: flex; justify-content: space-between; align-items: center; }
+        .card { background:#fff; padding:20px; border-radius:10px; margin-bottom:20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .kpis { display:flex; gap:15px; flex-wrap:wrap; margin-bottom: 20px; }
+        .kpi { flex:1; min-width:200px; padding:20px; border-radius:12px; background:#fff; border-bottom: 4px solid var(--primary); }
+        .kpi span { color: var(--gray); font-size: 12px; text-transform: uppercase; font-weight: bold; }
+        .kpi div { font-size: 22px; font-weight: bold; margin-top: 5px; }
+        
+        .controles { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; align-items: center; }
+        input, select { padding:12px; border-radius:8px; border:1px solid #ddd; outline: none; font-size: 14px; }
+        input { flex: 2; min-width: 200px; }
+        select { flex: 1; min-width: 150px; cursor: pointer; background: white; }
+        
+        .btn-group { display: flex; gap: 8px; }
+        .btn { padding: 10px 15px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 13px; color: white; transition: 0.3s; }
+        .btn-excel { background: #1d6f42; }
+        .btn-pdf { background: #b30b00; }
+        .btn:hover { opacity: 0.8; transform: translateY(-1px); }
+
+        .table-container { overflow-x: auto; }
+        table { width:100%; border-collapse:collapse; min-width: 900px; }
+        th, td { padding:12px; border-bottom:1px solid #eee; text-align: left; }
+        th { background:#f1f3f4; color: var(--gray); text-transform: uppercase; font-size: 11px; position: sticky; top: 0; }
+        .negativo { color:var(--red); font-weight:bold; }
+        .positivo { color:var(--green); font-weight:bold; }
+        .abc-tag { padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; background: #e8f0fe; color: #1967d2; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div>
+        <h1 style="margin:0; font-size: 22px;">Planejamento de Compras</h1>
+        <p style="margin:5px 0 0 0; opacity: 0.8; font-size: 14px;">Gestão Lucas & Wellida</p>
+    </div>
+    <div class="btn-group">
+        <button class="btn btn-excel" onclick="exportarExcel()">📊 Excel</button>
+        <button class="btn btn-pdf" onclick="exportarPDF()">📄 PDF</button>
+    </div>
+</div>
+
+<div class="kpis">
+    <div class="kpi"><span>Faturamento Total</span><div id="kpi_fat">R$ 0,00</div></div>
+    <div class="kpi"><span>Estoque Total</span><div id="kpi_est">R$ 0,00</div></div>
+    <div class="kpi"><span>Orçamento de Compra</span><div id="kpi_orc">R$ 0,00</div></div>
+</div>
+
+<div class="card controles">
+    <input type="text" id="busca" placeholder="🔍 Buscar fornecedor..." oninput="filtrar()">
+    <select id="filtro_comprador" onchange="filtrar()">
+        <option value="">👤 Todos os Compradores</option>
+        <option value="LUCAS">LUCAS</option>
+        <option value="WELLIDA">WELLIDA</option>
+    </select>
+</div>
+
+<div class="card">
+    <div class="table-container" id="tabela_area">
+        <div id="status_msg" style="text-align:center; padding: 40px; color: var(--gray);">Carregando dados da planilha...</div>
+    </div>
+</div>
+
+<script>
+const sheetId = "1j_GJFwv-Gxy23xivc2H06MrhtF1nIO7pkttgKn8kBKI";
+const abaNome = "Planejamento de Compras"; 
+const url = `https://opensheet.elk.sh/${sheetId}/${abaNome}`;
+
+let dadosOriginais = [];
+let dadosFiltrados = [];
+
+async function carregar() {
+    try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Erro na rede');
+        const data = await response.json();
+        
+        dadosOriginais = data.map(item => {
+            if (!item["FORNECEDOR"]) return null;
+            return {
+                abc: item["CURVA"] || item["ABC"] || "-",
+                comp: (item["COMPRADOR"] || "").toUpperCase().trim(),
+                forn: item["FORNECEDOR"].toUpperCase(),
+                fat: parseNum(item["FAT. TRI"]),
+                est: parseNum(item["ESTOQUE"]),
+                orc: parseNum(item["ORÇAMENTO COMPRA"])
+            };
+        }).filter(i => i !== null);
+
+        filtrar();
+    } catch (error) {
+        document.getElementById("status_msg").innerHTML = `<b style="color:red">Erro de Conexão.</b>`;
+    }
+}
+
+function parseNum(v) {
+    if (!v) return 0;
+    let n = v.toString().replace(/[R$\s.]/g, '').replace(',', '.');
+    return parseFloat(n) || 0;
+}
+
+function filtrar() {
+    const termo = document.getElementById("busca").value.toUpperCase();
+    const comprador = document.getElementById("filtro_comprador").value;
+    
+    dadosFiltrados = dadosOriginais.filter(i => {
+        const bateNome = i.forn.includes(termo);
+        const bateComprador = comprador === "" || i.comp === comprador;
+        return bateNome && bateComprador;
+    });
+    
+    render(dadosFiltrados);
+}
+
+function render(lista) {
+    let f=0, e=0, o=0;
+    let html = `<table><thead><tr><th>ABC</th><th>Comprador</th><th>Fornecedor</th><th>Faturamento</th><th>Estoque</th><th>Orçamento</th></tr></thead><tbody>`;
+    
+    lista.forEach(i => {
+        f += i.fat; e += i.est; o += i.orc;
+        html += `<tr>
+            <td><span class="abc-tag">${i.abc}</span></td>
+            <td>${i.comp || "-"}</td>
+            <td><strong>${i.forn}</strong></td>
+            <td>R$ ${i.fat.toLocaleString('pt-BR', {minimumFractionDigits: 2})}</td>
+            <td>R$ ${i.est.toLocaleString('pt-BR', {minimumFractionDigits: 2})}</td>
+            <td class="${i.orc < 0 ? 'negativo' : 'positivo'}">R$ ${i.orc.toLocaleString('pt-BR', {minimumFractionDigits: 2})}</td>
+        </tr>`;
+    });
+
+    document.getElementById("tabela_area").innerHTML = html + `</tbody></table>`;
+    document.getElementById("kpi_fat").innerText = "R$ " + f.toLocaleString('pt-BR', {minimumFractionDigits: 2});
+    document.getElementById("kpi_est").innerText = "R$ " + e.toLocaleString('pt-BR', {minimumFractionDigits: 2});
+    document.getElementById("kpi_orc").innerText = "R$ " + o.toLocaleString('pt-BR', {minimumFractionDigits: 2});
+    document.getElementById("kpi_orc").className = o < 0 ? "negativo" : "positivo";
+}
+
+// FUNÇÃO EXPORTAR EXCEL
+function exportarExcel() {
+    const ws = XLSX.utils.json_to_sheet(dadosFiltrados.map(i => ({
+        "CURVA": i.abc, "COMPRADOR": i.comp, "FORNECEDOR": i.forn, 
+        "FAT. TRI": i.fat, "ESTOQUE": i.est, "ORÇAMENTO": i.orc
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Planejamento");
+    XLSX.writeFile(wb, "Planejamento_Compras.xlsx");
+}
+
+// FUNÇÃO EXPORTAR PDF
+function exportarPDF() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('l', 'mm', 'a4');
+    
+    doc.text("Planejamento de Compras - Lucas & Wellida", 14, 15);
+    
+    const columns = ["ABC", "Comprador", "Fornecedor", "Faturamento", "Estoque", "Orçamento"];
+    const rows = dadosFiltrados.map(i => [
+        i.abc, i.comp, i.forn, 
+        `R$ ${i.fat.toFixed(2)}`, `R$ ${i.est.toFixed(2)}`, `R$ ${i.orc.toFixed(2)}`
+    ]);
+
+    doc.autoTable({
+        head: [columns],
+        body: rows,
+        startY: 20,
+        theme: 'striped',
+        headStyles: { fillColor: [11, 87, 208] }
+    });
+
+    doc.save("Planejamento_Compras.pdf");
+}
+
+carregar();
+</script>
+</body>
+</html>
